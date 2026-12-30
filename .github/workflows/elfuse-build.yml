@@ -1,0 +1,60 @@
+# Builds the box64 that elfuse's tests/box64/sysroot.lock pins: a box64 release
+# plus the commits on this branch. A push to the branch builds it; a tag
+# vX.Y.Z-elfuseN also publishes the binary as a release, which is never replaced:
+# a new build gets a new tag. The other workflows are removed on this branch
+# only, because a push here would start their whole build matrix.
+name: Build for elfuse
+
+on:
+  push:
+    branches: [elfuse-build]
+    tags: ['v*-elfuse*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build
+        run: |
+          gcc --version | head -1
+          cmake -S . -B build -DARM_DYNAREC=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          cmake --build build --parallel "$(nproc)" --target box64
+          strip -o box64-aarch64 build/box64
+          ./box64-aarch64 --version
+
+      - name: Digest
+        run: |
+          sha256sum box64-aarch64 | tee box64-aarch64.sha256
+          ls -l box64-aarch64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: box64-aarch64
+          path: |
+            box64-aarch64
+            box64-aarch64.sha256
+
+      - name: Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "box64 for the box64 sysroot of [elfuse](https://github.com/sysprog21/elfuse): \`${GITHUB_REF_NAME%-elfuse*}\` plus the fix of ptitSeb/box64#4914."
+            echo
+            echo "aarch64 Linux, glibc, stripped. Built from this tag by \`.github/workflows/elfuse-build.yml\`: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo
+            echo "This is not an official box64 release. For those, see https://github.com/ptitSeb/box64/releases."
+          } > notes.md
+          gh release create "$GITHUB_REF_NAME" --verify-tag --latest=false \
+            --title "$GITHUB_REF_NAME" --notes-file notes.md \
+            box64-aarch64 box64-aarch64.sha256 LICENSE
